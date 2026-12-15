@@ -378,6 +378,16 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
     }
 
 
+    /**
+     * Has the processing of an error for this asynchronous request started?
+     *
+     * @return {@code true} if {@link #setErrorState(Throwable, boolean)} has been called for this request
+     */
+    public boolean isErrorProcessingStarted() {
+        return hasProcessedError.get();
+    }
+
+
     public void setErrorState(Throwable t, boolean fireOnError) {
         if (!hasProcessedError.compareAndSet(false, true)) {
             // Skip duplicate error processing

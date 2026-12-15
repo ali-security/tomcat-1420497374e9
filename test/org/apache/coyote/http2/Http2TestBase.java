@@ -89,6 +89,12 @@ public abstract class Http2TestBase extends TomcatBaseTest {
     @Parameter(1)
     public boolean useAsyncIO;
 
+    /*
+     * Should the client automatically acknowledge the server's SETTINGS frame? Tests that need to control the order in
+     * which the client writes data (e.g. sending the client preface before the acknowledgement) disable this.
+     */
+    private boolean autoAckSettings = true;
+
     // Nothing special about this date apart from it being the date I ran the
     // test that demonstrated that most HTTP/2 tests were failing because the
     // response now included a date header
@@ -642,6 +648,11 @@ public abstract class Http2TestBase extends TomcatBaseTest {
     }
 
     protected void openClientConnection(boolean tls) throws IOException {
+        openClientConnection(tls, true);
+    }
+
+    protected void openClientConnection(boolean tls, boolean autoAckSettings) throws IOException {
+        this.autoAckSettings = autoAckSettings;
         SocketFactory socketFactory = tls ? TesterSupport.configureClientSsl() : SocketFactory.getDefault();
         // Open a connection
         s = socketFactory.createSocket("localhost", getPort());
@@ -1174,7 +1185,9 @@ public abstract class Http2TestBase extends TomcatBaseTest {
                 trace.append("0-Settings-Ack\n");
             } else {
                 trace.append("0-Settings-End\n");
-                sendSettings(0, true);
+                if (autoAckSettings) {
+                    sendSettings(0, true);
+                }
             }
         }
 
