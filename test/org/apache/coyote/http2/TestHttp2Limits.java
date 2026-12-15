@@ -17,6 +17,7 @@
 package org.apache.coyote.http2;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -186,6 +187,57 @@ public class TestHttp2Limits extends Http2TestBase {
     public void testHeaderLimits10x512k() throws Exception {
         // Bug 60232
         doTestHeaderLimits(10, 512 * 1024, FailureMode.CONNECTION_RESET);
+    }
+
+
+    /*
+     * CVE-2024-34750. A stream that is reset because its request headers exceed the configured limits must be
+     * removed from the count of active streams exactly once. Previously such a stream was never added to the count
+     * but was still removed from it when it was reset. The resulting negative count caused the connection to use an
+     * infinite timeout so an idle connection was never closed.
+     */
+    @Test
+    public void testHeaderLimitsStreamResetDoesNotDisableKeepAliveTimeout() throws Exception {
+
+        // Just above default maxHeaderCount
+        List<String[]> customHeaders = new ArrayList<>();
+        for (int i = 0; i < 97; i++) {
+            customHeaders.add(new String[] { "X-TomcatTest" + i, "abcdefghijklmnopqrstuvwxyzabcdef" });
+        }
+
+        // Short keep-alive timeout so the idle connection is closed quickly
+        enableHttp2(200, false, 10000, 10000, 2000, 5000, 5000);
+
+        configureAndStartWebApplication();
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(200 + (int) (customHeaders.size() * 32 * 1.2));
+        populateHeadersPayload(headersPayload, customHeaders, "/simple");
+        populateFrameHeader(frameHeader, 0, headersPayload.limit(), headersPayload.limit(), 3);
+        writeFrame(frameHeader, headersPayload);
+
+        // Expect a stream reset
+        parser.readFrame();
+        Assert.assertEquals("3-RST-[11]\n", output.getTrace());
+        output.clearTrace();
+
+        /*
+         * There are no active streams so the keep-alive timeout applies and the server has to close the now idle
+         * connection. With the miscounted active streams the connection timeout was infinite and the read below
+         * timed out instead.
+         */
+        try {
+            parser.readFrame();
+            Assert.assertTrue(output.getTrace(), output.getTrace().startsWith("0-Goaway-"));
+        } catch (SocketTimeoutException ste) {
+            Assert.fail("The server did not close the idle connection after the keep-alive timeout expired");
+        } catch (IOException ioe) {
+            // Expected on some platforms if the connection close is processed before the GOAWAY frame is read
+        }
     }
 
 
