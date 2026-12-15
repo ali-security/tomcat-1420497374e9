@@ -282,6 +282,35 @@ public class TestMapper extends LoggingBaseTest {
         Assert.assertTrue(mappingData.redirectPath.isNull());
     }
 
+    /*
+     * An absolute (fully qualified) host name with a trailing period must be
+     * mapped to the same virtual host as the host name without it, consistent
+     * with the strict SNI check which ignores the trailing period.
+     */
+    @Test
+    public void testMapHostTrailingPeriod() throws Exception {
+        MappingData mappingData = new MappingData();
+        MessageBytes host = MessageBytes.newInstance();
+        host.setString("iowejoiejfoiew.");
+        MessageBytes uri = MessageBytes.newInstance();
+        uri.setString("/foo/bar/blah/bobou/foo");
+        uri.toChars();
+        uri.getCharChunk().setLimit(-1);
+
+        mapper.map(host, uri, null, mappingData);
+        Assert.assertEquals("blah7", mappingData.host.getName());
+        Assert.assertEquals("context2", mappingData.context.getName());
+        // The host name must not be modified by the mapping
+        Assert.assertEquals("iowejoiejfoiew.", host.toString());
+
+        mappingData.recycle();
+        MessageBytes wildcard = MessageBytes.newInstance();
+        wildcard.setString("foo.net.");
+        mapper.map(wildcard, uri, null, mappingData);
+        Assert.assertEquals("blah16", mappingData.host.getName());
+        Assert.assertEquals("foo.net.", wildcard.toString());
+    }
+
     @Test
     public void testAddRemoveContextVersion() throws Exception {
         final String hostName = "iowejoiejfoiew";
