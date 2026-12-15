@@ -39,6 +39,27 @@ import org.xml.sax.InputSource;
 
 public class TestWebdavServlet extends TomcatBaseTest {
 
+    // @formatter:off
+    private static final String LOCK_BODY =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:lockinfo xmlns:D='DAV:'>\n" +
+            "  <D:lockscope><D:exclusive/></D:lockscope>\n" +
+            "  <D:locktype><D:write/></D:locktype>\n" +
+            "  <D:owner>someone</D:owner>\n" +
+            "</D:lockinfo>";
+
+    private static final String PROPFIND_PROP =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?> \n" +
+            "<D:propfind xmlns:D=\"DAV:\">\n" +
+            "  <D:prop>\n" +
+            "    <D:getcontenttype/>\n" +
+            "    <T:customprop xmlns:T=\"http://tomcat.apache.org/testsuite\"/>\n" +
+            "    <T:othercustomprop xmlns:T=\"http://tomcat.apache.org/testsuite\"/>\n" +
+            "    <D:getcontentlength/>\n" +
+            "  </D:prop>\n" +
+            "</D:propfind>";
+    // @formatter:on
+
     /*
      * Test attempting to access special paths (WEB-INF/META-INF) using WebdavServlet
      */
@@ -184,6 +205,81 @@ public class TestWebdavServlet extends TomcatBaseTest {
 
         // This will throw an exception if the XML is not valid
         SAXParserFactory.newInstance().newSAXParser().getXMLReader().parse(new InputSource(new StringReader(client.getResponseBody())));
+    }
+
+
+    /*
+     * Only tests LOCK bodies exceeding limit. Other tests cover valid LOCK bodies.
+     */
+    @Test
+    public void testLockBodyLimit() throws Exception {
+        doTestLimit("LOCK", LOCK_BODY);
+    }
+
+
+    /*
+     * Only tests PROPFIND bodies exceeding limit. Other tests cover valid PROPFIND bodies.
+     */
+    @Test
+    public void testPropFindBodyLimit() throws Exception {
+        doTestLimit("PROPFIND", PROPFIND_PROP);
+    }
+
+
+    private void doTestLimit(String method, String requestBody) throws Exception {
+
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File("test/webapp");
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("listings", "true");
+        webdavServlet.addInitParameter("secret", "foo");
+        webdavServlet.addInitParameter("readonly", "false");
+        webdavServlet.addInitParameter("useStrongETags", "true");
+        webdavServlet.addInitParameter("maxRequestBodySize", "10");
+
+        ctxt.addServletMappingDecoded("/*", "webdav");
+        tomcat.start();
+
+        // With content length
+        Client client = new Client();
+        client.setPort(getPort());
+
+        // @formatter:off
+        client.setRequest(new String[] {
+                method + " / HTTP/1.1" + SimpleHttpClient.CRLF +
+                    "Host: localhost:" + getPort() + SimpleHttpClient.CRLF +
+                    "Content-Length: " + requestBody.length() + SimpleHttpClient.CRLF +
+                    "Connection: Close" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF +
+                    requestBody
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
+        Assert.assertTrue(client.getResponseLine(), client.isResponse413());
+
+        // Without content length
+        client.reset();
+
+        // @formatter:off
+        client.setRequest(new String[] {
+                method + " / HTTP/1.1" + SimpleHttpClient.CRLF +
+                    "Host: localhost:" + getPort() + SimpleHttpClient.CRLF +
+                    "Transfer-Encoding: chunked" + SimpleHttpClient.CRLF +
+                    "Connection: Close" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF +
+                    Integer.toHexString(requestBody.length()) + SimpleHttpClient.CRLF +
+                    requestBody + SimpleHttpClient.CRLF +
+                    "0" + SimpleHttpClient.CRLF +
+                    SimpleHttpClient.CRLF
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
+        Assert.assertTrue(client.getResponseLine(), client.isResponse413());
     }
 
 
